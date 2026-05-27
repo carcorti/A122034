@@ -38,8 +38,8 @@ a(34958) = 999900907167457
 │   ├── b122034.txt
 │   └── segment_manifest.tsv
 ├── paper/
-│   ├── A122034_v10.pdf
-│   └── A122034_v10.tex
+│   ├── A122034.tex
+│   └── A122034.pdf
 ├── src/
 │   ├── A122034.c
 │   └── Makefile
@@ -54,6 +54,7 @@ a(34958) = 999900907167457
 ├── SHA256SUMS
 ├── README.md
 ├── CITATION.cff
+├── .gitattributes
 └── .gitignore
 ```
 
@@ -136,15 +137,21 @@ Use them to verify the byte-level contents of the published files.
 The current paper files are:
 
 ```text
-paper/A122034_v10.tex
-paper/A122034_v10.pdf
+paper/A122034.tex
+paper/A122034.pdf
 ```
 
 ## Availability of code and data
 
 The code, data files, verification scripts, checksum file, and paper source are included in this repository.
 
-After Zenodo archival, the DOI should be added here, to `CITATION.cff`, and to the paper source if appropriate.
+The archived repository release is available on Zenodo:
+
+```text
+https://doi.org/10.5281/zenodo.20413761
+```
+
+The DOI is also recorded in `CITATION.cff` and in the paper source.
 
 ## License
 
@@ -154,6 +161,10 @@ See `LICENSE`.
 
 Please cite the accompanying paper and the archived repository release.
 
-Before Zenodo archival, cite the GitHub release tag. After Zenodo archival, cite the Zenodo DOI.
+Please cite the archived Zenodo release:
+
+```text
+https://doi.org/10.5281/zenodo.20413761
+```
 
 A machine-readable citation file is provided in `CITATION.cff`.

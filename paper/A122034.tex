@@ -1319,14 +1319,12 @@ the merged campaign output (distributed as
 \texttt{A122034\_v8\_1\_}\linebreak[2]\texttt{10\textasciicircum{}15\_merged\_tsv.zip}
 in the \texttt{data/} directory of the repository) are
 available in the source repository~\cite{Artifact}.
-The GitHub repository is the development version. The Zenodo archive
-will be the immutable source of record after deposit, and is the
-version to be cited for reproduction once the DOI is assigned; until
-then, a tagged GitHub release and a companion \texttt{SHA256SUMS}
-file will pin the exact byte contents used to produce the numerical
-results of this paper, with both the Zenodo DOI and the tag identifier
-inserted into Table~\ref{tab:audit} and into the bibliography
-entry~\cite{Artifact} in the archival version of the manuscript.
+The archived repository release on Zenodo is the immutable source of
+record for the code, data, verification scripts, checksums, and paper
+source used for this computation; its DOI is
+\url{https://doi.org/10.5281/zenodo.20413761}.
+The GitHub repository remains the development repository, while the
+Zenodo archive is the canonical artifact to cite for reproduction.
 
 The source repository~\cite{Artifact} is sufficient to reproduce every numerical result of this
 paper on any 64-bit Linux machine with an OpenMP runtime. The exact
@@ -1488,16 +1486,13 @@ artifact~\cite{Artifact}.
 
 \bibitem{Artifact}
 C.~Corti,
-\emph{A122034: Computational extension of OEIS sequence A122034 to
-$n = 34\,958$. Source code, b-file, a-file, merged campaign output,
-and verification scripts},
-GitHub repository (development version), 2026,
-\url{https://github.com/carcorti/A122034}, accessed 25 May 2026.
-A Zenodo archive will be deposited as the immutable source of record
-before archival publication, and the DOI will replace the GitHub URL
-as the canonical citation once assigned; a tagged GitHub release with
-a companion \texttt{SHA256SUMS} file will be created to pin the exact
-byte contents used to produce the numerical results of this paper.
+\emph{Computational Extension of OEIS Sequence A122034:
+	From 22 to $n = 34\,958$ Terms via a Segmented Pair-Enumeration
+	Algorithm},
+Zenodo archive, 2026.
+DOI: \url{https://doi.org/10.5281/zenodo.20413761}.
+Development repository:
+\url{https://github.com/carcorti/A122034}.
 
 \end{thebibliography}
 

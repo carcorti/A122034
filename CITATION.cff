@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use this repository, please cite the accompanying paper and the archived repository release."
 type: software
 title: "Computational Extension of OEIS Sequence A122034: From 22 to 34958 Terms via a Segmented Pair-Enumeration Algorithm"
+doi: "10.5281/zenodo.20413761"
 authors:
   - family-names: "Corti"
     given-names: "Carlo"
@@ -24,6 +25,9 @@ license: "MIT"
 version: "v1.0"
 date-released: "2026-05-27"
 repository-code: "https://github.com/carcorti/A122034"
+url: "https://doi.org/10.5281/zenodo.20413761"
 identifiers:
+  - type: doi
+    value: "10.5281/zenodo.20413761"
   - type: other
     value: "OEIS A122034"
