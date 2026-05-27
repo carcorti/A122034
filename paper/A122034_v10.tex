@@ -1,0 +1,1504 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}        % standard scalable Latin Modern fonts
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{microtype}      % subtle typographic improvements
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{verbatim}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{seqsplit}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!50!black,
+    citecolor=blue!50!black,
+    urlcolor=blue!50!black,
+    pdftitle={Computational Extension of OEIS Sequence A122034:
+              From 22 to 34958 Terms via a Segmented Pair-Enumeration Algorithm},
+    pdfauthor={Carlo Corti},
+    pdfsubject={OEIS sequence A122034, computational number theory,
+                primes representable as the sum of a square and a cube},
+    pdfkeywords={OEIS, A122034, prime numbers, square plus cube, integer sequences,
+                 segmented enumeration, residue sieve, OpenMP, computational number theory}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{openproblem}{Open Problem}
+
+\DeclareMathOperator{\isqrt}{isqrt}
+\DeclareMathOperator{\icbrt}{icbrt}
+\DeclareMathOperator{\lcm}{lcm}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  framesep=4pt,
+  framerule=0.4pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt
+}
+
+\title{Computational Extension of OEIS Sequence A122034:\\
+From 22 to \texorpdfstring{$34\,958$}{34958} Terms
+via a Segmented Pair-Enumeration Algorithm}
+
+\author{Carlo Corti\\
+\small Independent researcher\\
+\small \texttt{carlo.corti@outlook.com}}
+
+\date{May 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We extend OEIS sequence A122034, the primes $p$ admitting exactly five
+representations of the form $p = a^2 + b^3$ in positive integers $(a,b)$,
+from the 22 terms known since December 2009 to a continuous, exhaustively
+verified table of $34\,958$ terms covering every prime $p \le 10^{15}$.
+The previously largest known term was $a(22) = 184\,799\,233 \approx
+1.85\times 10^8$, contributed by D.~Johnson; the present work pushes the
+verified search bound by a factor of approximately $5.4 \times 10^6$ to
+$10^{15}$. The smallest new term is $a(23) = 194\,460\,281$ and the
+largest is $a(34\,958) = 999\,900\,907\,167\,457$.
+
+The computation rests on a reformulation that turns the
+``prime-indexed'' problem into a pair-indexed enumeration. Within a
+$p$\nobreakdash-segment $[L,H]$ the algorithm visits every $(a,b)$ with
+$L \le a^2 + b^3 \le H$ in $O((H{-}L)\cdot H^{1/3})$ pair operations,
+discards pair-sums that cannot be prime via a residue mask modulo
+$30\,030 = 2 \cdot 3 \cdot 5 \cdot 7 \cdot 11 \cdot 13$ (retaining the
+$\varphi(30\,030)/30\,030 = 5760/30\,030 \approx 19.18\%$ of residues
+coprime to that modulus), sorts the survivors with radix sort, scans
+for runs of length exactly five, and finally certifies primality on each
+candidate value with deterministic Miller--Rabin. The implementation is
+a single C17 source file, parallelised with OpenMP and disciplined by a
+RAM guard that aborts a segment whose forecast peak exceeds a
+user-supplied ceiling; large segments are run in adaptive widths
+between $1.5\times 10^{12}$ and $4\times 10^{12}$, observed peaks
+$38$--$50$~GiB on a 64~GiB workstation. Every reported term was
+independently re-verified with an arithmetic witness check and with a
+PARI/GP reconstruction of all witnesses that confirmed primality and
+multiplicity exactly five for the entire table.
+
+We give a self-contained derivation of the residue-mask construction
+(Proposition~\ref{prop:residue-mask}) and prove that the retained
+fraction equals $\varphi(30\,030)/30\,030$ exactly. We record observed
+filter survivals and end-to-end throughput at campaign scale, document
+adaptive segment widths and the dominance of sort peak over CPU time as
+the practical scaling barrier, and present in
+Section~\ref{sec:empirical} a first statistical view of the
+$34\,958$-term table: counts by decade, empirical growth law, gaps
+between consecutive terms, and a comparison with the heuristic
+Poisson model anchored on the asymptotic of Merikoski~\cite{Merikoski2025}
+for primes representable as $x^2 + y^3$.
+
+\medskip
+
+\noindent\emph{2020 Mathematics Subject Classification:} Primary 11Y55;
+Secondary 11A41, 11N32, 11B83.
+
+\noindent\emph{Key words and phrases:} integer sequences, prime
+representations, sum of a square and a cube, multiplicity, residue
+sieve, segmented enumeration, OpenMP, computational number theory.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+For a positive integer $p$, define
+\begin{equation}\label{eq:R-def}
+R(p) := \#\bigl\{(a,b) \in \mathbb{Z}_{\ge 1}^2 \;:\; a^2 + b^3 = p\bigr\}.
+\end{equation}
+The integer $p$ belongs to OEIS sequence A122034~\cite{OEISA122034} if
+and only if $p$ is prime and $R(p) = 5$. The sequence $a(n)$ lists
+these primes in increasing order. For example, $a(1) = 3\,193\,361$
+admits exactly the five representations
+\[
+1769^2 + 40^3,\quad 1606^2 + 85^3,\quad 1481^2 + 100^3,\quad 1047^2 + 128^3,\quad 285^2 + 146^3,
+\]
+all summing to $3\,193\,361$ (cf.~\cite{OEISA122034}, EXAMPLE).
+
+The sequence was submitted by Z.~Seidov in October 2006. D.~Johnson
+extended it to $a(7)$--$a(22)$ in December 2009, with
+$a(22) = 184\,799\,233 \approx 1.85\times 10^8$. No term beyond
+$a(22)$ has been published since, and the sequence carries the OEIS
+keyword \texttt{more}, marking it as an explicit target for further
+computation. The present work extends the sequence to
+\[
+a(34\,958) = 999\,900\,907\,167\,457
+\]
+and establishes the verified upper bound $a(34\,959) > 10^{15}$
+(Theorem~\ref{thm:campaign}). The interval $[1, 10^{15}]$ is searched
+exhaustively, with no gaps; the resulting table is roughly $1\,500$
+times longer than the previously published one and pushes the verified
+search bound by a factor of approximately $5.4 \times 10^6$.
+
+\paragraph{Computational obstacle.}
+The membership predicate, ``$p$ prime and $R(p) = 5$'', combines local
+information (primality) with a counting function ($R$). Counting $R$
+through a prime-indexed enumeration is wasteful: one would have to
+test each prime $p \le N$ and attempt every cubic decomposition
+$p - b^3 = a^2$, at cost $\Theta(\pi(N) \cdot N^{1/3})$. The
+pair-indexed reformulation we use enumerates instead the $\Theta(N^{5/6})$
+pairs $(a,b)$ with $a^2 + b^3 \le N$ directly, records their sums in
+sorted form, and inspects runs of multiplicity exactly five. For
+$N = 10^{15}$ this turns the work into $\sim 10^{12.5}$ pair
+operations, manageable on commodity hardware provided that one (i)
+discards pair sums incompatible with primality cheaply, (ii) avoids
+random-access hash tables in favour of sequential sort, and
+(iii) controls peak memory by segmenting the $p$\nobreakdash-range so that
+all sums in a single segment fit in RAM.
+
+\paragraph{Main results.}
+\begin{enumerate}[label=(\arabic*)]
+\item A continuous, exhaustively verified table of $34\,958$ terms of
+A122034 covering every prime $p \le 10^{15}$
+(Theorem~\ref{thm:campaign}). The previously published table had
+$22$ terms below $1.85\times 10^8$; the new table has $456$ terms
+below $10^{11}$, $4\,094$ below $10^{13}$, and $34\,958$ below $10^{15}$
+(Section~\ref{sec:empirical}, Table~\ref{tab:decade-counts}).
+\item The verified search bound $a(34\,959) > 10^{15}$
+(Corollary~\ref{cor:bound}).
+\item A self-contained derivation of the residue mask modulo
+$30\,030 = 2\cdot 3\cdot 5\cdot 7 \cdot 11 \cdot 13$
+(Proposition~\ref{prop:residue-mask}): a pair $(a,b)$ whose sum is to be
+prime and exceed $13$ must satisfy $a^2 + b^3 \not\equiv 0
+\pmod{q}$ for every $q \in \{2,3,5,7,11,13\}$; the retained fraction
+is $\varphi(30\,030)/30\,030 = 5760/30\,030$, the density of integers
+coprime to $30\,030$, in exact agreement with the implementation.
+\item A first statistical view of the $34\,958$-term table
+(Section~\ref{sec:empirical}): counts by decade, a
+\emph{local decade-ratio} exponent
+$\hat{\alpha}_{\text{dec}}(10^k) := \log_{10}(N_{\mathrm{A}}(10^{k+1})/N_{\mathrm{A}}(10^k))$
+that stabilises around $0.46$--$0.47$ on the upper decades
+(distinct from the cumulative exponent
+$\log N_{\mathrm{A}}(X)/\log X \approx 0.30$ at $X = 10^{15}$), gaps
+between consecutive terms, and comparison with the heuristic Poisson
+model based on Merikoski's asymptotic~\cite{Merikoski2025} for primes
+of the form $x^2 + y^3$.
+\end{enumerate}
+
+The $34\,958$ reported terms are supported by two
+\emph{full-table} verification paths (Section~\ref{sec:validation}).
+The two paths are: (i) a PARI/GP script that reconstructs all witnesses of
+every reported term and confirms primality and $R(p) = 5$ exactly;
+(ii) a pair of shell/awk scripts that re-verify the arithmetic
+identity $p = a_i^2 + b_i^3$ for every one of the
+$5 \cdot 34\,958 = 174\,790$ recorded witnesses and validate the
+strict-monotonicity and indexing structure of the full table.
+
+\subsection{Notation}\label{sec:notation}
+
+Throughout, $a, b$ denote positive integers (the components of a
+representation $p = a^2 + b^3$), $p$ a prime, $q$ a prime modulus,
+and $N, L, H$ generic non-negative integer bounds; the counting
+function of A122034 is written $N_{\text{A}}(X)$ in
+Section~\ref{sec:empirical} to avoid collision with the generic bound
+$N$. We write $\lfloor x \rfloor$ for the floor of a real $x$,
+$[L,R]$ and $(L,R]$ for closed and half-open integer intervals,
+$\isqrt(N) := \lfloor \sqrt{N} \rfloor$ for the integer square root
+and $\icbrt(N) := \lfloor N^{1/3} \rfloor$ for the integer cube root.
+For an integer $N$ and a modulus $m$, the notation $N \bmod m$ means
+the representative in $\{0, 1, \dots, m-1\}$. $\varphi(m)$ is Euler's
+totient function. ``QR'' abbreviates ``quadratic residue''. The
+representation count $R(p)$ is the one of~\eqref{eq:R-def}.
+
+\section{Mathematical framework}\label{sec:framework}
+
+\subsection{Definition and reformulation}
+
+\begin{definition}\label{def:A122034}
+A positive integer $p$ belongs to A122034 if and only if $p$ is prime
+and $R(p) = 5$, where $R$ is the representation function
+of~\eqref{eq:R-def}.
+\end{definition}
+
+The definition refers to ordered pairs $(a,b)$ in $\mathbb{Z}_{\ge 1}^2$.
+Two preliminary remarks fix the conventions used in the implementation
+and in the published OEIS data.
+
+\begin{remark}\label{rem:positivity}
+Both $a$ and $b$ are required to be at least $1$. The original OEIS
+EXAMPLE block~\cite{OEISA122034} lists witnesses with $a \ge 1, b \ge 2$
+in every printed pair; the smallest cube appearing in any of the 22
+original witnesses is $b = 2$ ($b^3 = 8$). The convention $a, b \ge 1$
+is unambiguous, agrees with the standard usage for additive
+partitions of primes, and is the convention under which the present
+work reproduces all 22 published terms exactly (Section~\ref{sec:validation}).
+\end{remark}
+
+\begin{remark}\label{rem:bounds}
+If $p$ is prime and $p = a^2 + b^3$ with $a, b \ge 1$, then trivially
+$1 \le b \le \icbrt(p-1)$ and, for each fixed $b$,
+$1 \le a \le \isqrt(p - b^3)$. In a segmented search for sums
+$a^2 + b^3 \in [L, H]$ this gives a closed enumeration domain that
+does not depend on primality and can be traversed by a deterministic
+double loop (Section~\ref{sec:algorithm}).
+\end{remark}
+
+\subsection{Magnitude and arithmetic type}
+
+For a search bound $N = 10^{15}$, every relevant quantity fits in
+$64$\nobreakdash-bit unsigned integers: the largest $a$ examined is
+$\isqrt(N - 1) < \isqrt(10^{15}) \approx 3.17\times 10^7$ and the largest
+$b$ is $\icbrt(N - 1) < 10^5$, hence
+\[
+a^2 + b^3 \le N \le 10^{15} < 2^{50},
+\]
+well within the range of \texttt{uint64\_t}. An intermediate $a^2$ for
+$a \le 3.17\times 10^7$ is at most $\approx 10^{15} < 2^{50}$, so the
+$a^2$ accumulator fits in \texttt{uint64\_t}; the cubing
+$b^3$ for $b \le 10^5$ likewise fits with margin.
+
+The implementation maintains the running square accumulator
+$a^2$ as \texttt{unsigned\_\_int128} for safety against overflow
+during intermediate computation, even though the final value
+$a^2 + b^3$ fits in \texttt{uint64\_t}. As shown in
+Figure~\ref{fig:innerloop}, at the top of each pair iteration the sum
+$a^2 + b^3$ is formed in $128$-bit arithmetic and immediately cast to
+\texttt{uint64\_t} into the local variable \texttt{p}; the cast itself
+therefore occurs \emph{before} the residue-mask check, so the
+mask-rejected hot path executes two $128$-bit operations per
+iteration (the $a^2 + b^3$ sum and the incremental update
+$a^2 \mathrel{+}= 2a+1$), each compiling on the target microarchitecture
+to two dependent $64$-bit \texttt{adc} instructions with the upper
+half guaranteed zero in the range searched here. The
+\texttt{u64vec\_push(vec, p)} call merely stores the already-cast
+value into a thread-local cache-aligned buffer. The $128$-bit
+accumulator is a defensive coding choice with negligible cost; it is
+not required for correctness at $H = 10^{15}$, but allows the same
+binary to be used unchanged in extended runs up to $H \approx 10^{18}$
+without re-auditing the inner loop's overflow behaviour. The
+end-to-end throughput figures reported in Table~\ref{tab:throughput}
+are wall-clock measurements that already account for both $128$-bit
+operations per iteration.
+
+By contrast, a search bound of $10^{18}$ would push $a^2 + b^3$ above
+$2^{59}$ only marginally; the binding constraint above $10^{18}$ is not
+the arithmetic type but the cost of the sort phase
+(Section~\ref{sec:algorithm-sort}).
+
+\subsection{An exact residue mask modulo \texorpdfstring{$30\,030$}{30030}}\label{sec:residue-mask}
+
+Let $M := 30\,030 = 2 \cdot 3 \cdot 5 \cdot 7 \cdot 11 \cdot 13$. For
+the implementation to discard a candidate pair before storing its sum,
+it suffices to use a \emph{necessary} condition for $p = a^2 + b^3$ to
+be prime and exceed $13$. The condition is purely arithmetic, and
+yields an exact mask of length $M$.
+
+\begin{proposition}\label{prop:residue-mask}
+Let $p > 13$ be prime and let $a, b$ be positive integers with
+$a^2 + b^3 = p$. Then
+\begin{equation}\label{eq:mask}
+a^2 + b^3 \not\equiv 0 \pmod{q} \quad \text{for every } q \in \{2,3,5,7,11,13\}.
+\end{equation}
+Equivalently, $\gcd(a^2 + b^3,\, M) = 1$. Moreover, the fraction of pairs
+$(\alpha, \beta) \in (\mathbb{Z}/M\mathbb{Z})^2$ such that
+$\alpha^2 + \beta^3 \not\equiv 0 \pmod{M}$ equals
+\begin{equation}\label{eq:retention}
+\frac{\varphi(M)}{M}
+= \frac{1}{2} \cdot \frac{2}{3} \cdot \frac{4}{5} \cdot \frac{6}{7} \cdot \frac{10}{11} \cdot \frac{12}{13}
+= \frac{5760}{30\,030}
+\approx 0.19181.
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+For each $q \in \{2,3,5,7,11,13\}$, the assumption that $p$ is prime
+and $p > 13 \ge q$ implies $p \not\equiv 0 \pmod q$, hence
+$a^2 + b^3 \not\equiv 0 \pmod q$. The joint condition that
+$a^2 + b^3 \bmod q \neq 0$ for every $q \mid M$ is, by the Chinese
+Remainder Theorem, equivalent to $\gcd(a^2 + b^3, M) = 1$.
+
+For the retention fraction~\eqref{eq:retention}, we count pairs
+$(\alpha, \beta) \in (\mathbb{Z}/M\mathbb{Z})^2$ rather than scalar
+residues. By the Chinese Remainder Theorem applied coordinatewise,
+$(\mathbb{Z}/M\mathbb{Z})^2 \cong \prod_{q \mid M} (\mathbb{Z}/q\mathbb{Z})^2$,
+and the condition $\alpha^2 + \beta^3 \not\equiv 0 \pmod{M}$ factors as
+the conjunction of the local conditions
+$\alpha^2 + \beta^3 \not\equiv 0 \pmod{q}$ for each $q \mid M$. It
+therefore suffices to show that for each prime $q \in \{2,3,5,7,11,13\}$,
+\begin{equation}\label{eq:local-density}
+\#\{(\alpha, \beta) \in (\mathbb{Z}/q\mathbb{Z})^2 \;:\; \alpha^2 + \beta^3 \equiv 0 \pmod{q}\} = q,
+\end{equation}
+so that the fraction of admissible pairs modulo $q$ equals
+$(q^2 - q)/q^2 = (q-1)/q$, and the total retention fraction is
+$\prod_{q \mid M} (q-1)/q = \varphi(M)/M$.
+
+To establish~\eqref{eq:local-density}, fix $q$ and count solutions of
+$\alpha^2 \equiv -\beta^3 \pmod{q}$ as $\beta$ varies. For $q$ odd,
+the squaring map $\alpha \mapsto \alpha^2$ on $\mathbb{Z}/q\mathbb{Z}$
+has preimage size $2$ on the nonzero quadratic residues and size $1$
+on $0$. The cubing map $\beta \mapsto \beta^3$ has different structure
+according to whether $q \equiv 1 \pmod 3$ (three-to-one on its image,
+for $q \in \{7, 13\}$) or $q \not\equiv 1 \pmod 3$ (a bijection, for
+$q \in \{2, 5, 11\}$, with $q = 3$ giving the identity by Fermat),
+but the Legendre-symbol argument below handles all odd primes
+$q \in \{3,5,7,11,13\}$ uniformly without a case split, since the
+relevant character sum collapses via $\chi(\beta)^3 = \chi(\beta)$
+pointwise.
+
+For each $q \in \{2,3,5,7,11,13\}$, write
+\[
+N_q := \#\{(\alpha, \beta) : \alpha^2 + \beta^3 \equiv 0 \pmod{q}\}
+= \sum_{\beta=0}^{q-1} \#\{\alpha : \alpha^2 \equiv -\beta^3 \pmod{q}\}.
+\]
+For $\beta = 0$: $\#\{\alpha : \alpha^2 \equiv 0\} = 1$ (only $\alpha = 0$).
+For $\beta \ne 0$: $-\beta^3 \in (\mathbb{Z}/q\mathbb{Z})^*$, and the
+number of square roots of $-\beta^3$ is $1 + \chi(-\beta^3)$, where
+$\chi$ is the Legendre symbol (with the convention $\chi(0) = 0$).
+Summing,
+\[
+N_q = 1 + \sum_{\beta = 1}^{q-1} \bigl(1 + \chi(-\beta^3)\bigr)
+    = q + \chi(-1) \sum_{\beta = 1}^{q-1} \chi(\beta^3)
+    = q + \chi(-1) \sum_{\beta = 1}^{q-1} \chi(\beta)^3
+    = q + \chi(-1) \sum_{\beta = 1}^{q-1} \chi(\beta),
+\]
+using $\chi(\beta)^3 = \chi(\beta)$ (the Legendre symbol takes values in
+$\{-1, 0, 1\}$ and $(\pm 1)^3 = \pm 1$). The final sum
+$\sum_{\beta=1}^{q-1} \chi(\beta)$ vanishes for every odd prime $q$
+(orthogonality of the trivial and the Legendre characters), so
+$N_q = q$ for $q \in \{3, 5, 7, 11, 13\}$. For $q = 2$ direct
+enumeration gives $N_2 = 2$ ($\alpha = \beta = 0$ and $\alpha = \beta = 1$).
+This proves~\eqref{eq:local-density} and the retention
+fraction~\eqref{eq:retention}.
+\end{proof}
+
+\begin{remark}\label{rem:mask-application}
+At enumeration time the implementation maintains, for each $(a,b)$
+visited, the residue $r := (a^2 \bmod M) + (b^3 \bmod M) \bmod M$, and
+consults a precomputed Boolean table $\mathtt{residue\_ok}[r]$ of $M$
+bytes ($\approx 30$~KiB, fits in L1 data cache). The two summands are
+maintained incrementally: $b^3 \bmod M$ is computed once per outer
+$b$\nobreakdash-iteration and reused for every $a$, and $a^2 \bmod M$ is
+advanced by $\mathtt{square\_mod}[(a+1) \bmod M]$ via a second precomputed
+table. The cost of the mask check is therefore one table lookup, one
+sum, one conditional subtraction, and one Boolean test per pair, which
+is small compared to the ambient pair-arithmetic cost
+(Section~\ref{sec:throughput}).
+\end{remark}
+
+\begin{remark}[Coverage at the lower end]\label{rem:small-p}
+The residue mask discards pairs whose sum is divisible by one of
+$\{2,3,5,7,11,13\}$. The condition is only \emph{necessary} for
+``$p$ prime and $p > 13$''; the six primes $2, 3, 5, 7, 11, 13$
+themselves are not detected by the mask. They cannot, however, be
+terms of A122034 either: under the convention $a, b \ge 1$ one has
+$R(2) = 1$ (the unique representation $2 = 1^2 + 1^3$),
+$R(5) = 1$ ($5 = 2^2 + 1^3$), and $R(3) = R(7) = R(11) = R(13) = 0$
+(direct verification, since the only candidate pairs with
+$a^2 + b^3 \le 13$ are $(1,1), (2,1), (3,1), (1,2), (2,2), (3,2)$
+giving sums $2, 5, 10, 9, 12, 17$). None of these primes reaches the
+required multiplicity $R(p) = 5$, so the mask is exact in the sense
+relevant to A122034: it filters every pair whose sum cannot be a
+term of the sequence on grounds of divisibility, without losing any
+genuine term.
+\end{remark}
+
+\begin{remark}[Why the implementation does \emph{not} mask harder]\label{rem:why-not-harder}
+One can extend the mask to a longer modulus, e.g.\ $M' = M \cdot 17 \cdot 19$,
+and discard further pairs. The empirical break-even on the target
+hardware is at $M = 30\,030$: a longer mask would shrink the retained
+table further but at the cost of a larger Boolean array, less
+cache-friendly access, and a more expensive incremental residue update.
+The retention factor of $\sim 19.18\%$ at $M = 30\,030$ already makes the
+sort phase the dominant cost (Section~\ref{sec:throughput}), so further
+filtering at the pair-enumeration stage offers no end-to-end speedup
+on this platform.
+\end{remark}
+
+\subsection{The exact membership test}\label{sec:miller-rabin}
+
+A pair sum $p = a^2 + b^3$ that survives the residue mask is recorded.
+At the end of a segment, the retained values are sorted, runs of equal
+values are scanned, and each value $p$ appearing exactly five times is
+submitted to a deterministic Miller--Rabin primality test
+(Section~\ref{sec:algorithm}). Since the mask is a necessary
+condition for $p$ to be prime, no genuine term of A122034 in the
+current segment is missed; the radix sort followed by a run-length scan
+is an exact counting of the multiplicity inside the segment; and the
+Miller--Rabin test deployed by the implementation uses the seven-base
+witness set
+\begin{equation}\label{eq:mr-bases}
+\mathcal{B}_7 := \{2,\,325,\,9375,\,28178,\,450775,\,9780504,\,1795265022\},
+\end{equation}
+which is deterministic for every $n < 2^{64}$. The set
+$\mathcal{B}_7$ is not the original construction of
+Jaeschke~\cite{Jaeschke1993} (which gives smaller bounds with the
+first prime bases); it appears in the experimental tabulation of
+Sinclair~\cite{Sinclair2011} and is verified by exhaustive
+counter-example search on the strong-pseudoprime database
+maintained by Feitsma--Galway~\cite{FeitsmaGalway}; an analogous
+seven-base construction with provably minimal weight is given by
+Forisek and Jancina~\cite{ForisekJancina2015}. Because the present
+campaign considers only $p \le 10^{15} \ll 2^{64}$, even smaller
+deterministic witness sets would suffice in principle; the
+implementation uses $\mathcal{B}_7$ for uniformity and because the
+extra bases cost a negligible fraction of total runtime, and because
+the same routine is reusable without modification on any subsequent
+extension up to $2^{64}$. The algorithm
+is therefore exhaustive and exact on each segment.
+
+\section{Algorithm and implementation}\label{sec:algorithm}
+
+\subsection{Segmented pair enumeration}
+
+\paragraph{Segment interval.}
+A campaign is partitioned into segments. Each segment is assigned a
+\emph{closed} mathematical sum interval $[L, H]$ with $1 \le L \le H$;
+the segment is responsible for emitting exactly those primes
+$p \in [L, H]$ with $R(p) = 5$. The CLI exposes the segment via two
+arguments \texttt{--low}=$L$ and \texttt{--high}=$H$, both inclusive
+endpoints. The campaign driver constructs the sequence of segments so
+that the $j$-th segment has $L_j = H_{j-1} + 1$ (with $L_1 = 1$), making
+the family of segment intervals pairwise disjoint and their union
+equal to $[1, H_{\text{final}}] = [1, 10^{15}]$ exactly.
+
+\paragraph{Pair domain.}
+Within a segment $[L, H]$, the algorithm enumerates the set
+\begin{equation}\label{eq:pair-domain}
+\mathcal{P}(L,H) := \bigl\{(a, b) \in \mathbb{Z}_{\ge 1}^2 \;:\; L \le a^2 + b^3 \le H\bigr\}.
+\end{equation}
+The outer loop runs over $b \in [1, \icbrt(H)]$, since $b^3 \le H$ is
+necessary for $a^2 + b^3 \le H$ with $a \ge 1$. For each such $b$, the
+inner $a$\nobreakdash-range is determined by
+\begin{align}
+a_{\min}(b) &:= \max\bigl(1,\; \bigl\lceil \sqrt{\max(0, L - b^3)} \,\bigr\rceil\bigr), \label{eq:amin}\\
+a_{\max}(b) &:= \bigl\lfloor \sqrt{H - b^3} \,\bigr\rfloor, \quad \text{when } H \ge b^3. \label{eq:amax}
+\end{align}
+The \emph{ceiling} square root at $a_{\min}$ is essential: a floor
+operation would admit values $a$ with $a^2 + b^3 < L$, causing duplicate
+emission across adjacent segments. The implementation realises the
+ceiling square root by computing
+$\lfloor\sqrt{L - b^3 - 1}\rfloor + 1$ when $L > b^3$ and setting
+$a_{\min}(b) = 1$ otherwise. If $a_{\max}(b) < a_{\min}(b)$ the
+$b$\nobreakdash-strip contributes no pairs and is skipped.
+By construction, every pair $(a, b)$ visited satisfies
+$L \le a^2 + b^3 \le H$ exactly; no additional out-of-range filter is
+required inside the inner loop.
+
+\paragraph{Stages.} For the segment $[L, H]$, the algorithm proceeds
+in six stages.
+\begin{enumerate}[label=\textbf{S\arabic*}.,leftmargin=*,itemsep=2pt]
+\item \textbf{Bounds:} compute $a_{\min}(b)$ and $a_{\max}(b)$ via
+\eqref{eq:amin}--\eqref{eq:amax} for each outer
+$b \in [1, \icbrt(H)]$, using \texttt{isqrt\_u64} for both floor and
+(via the adjustment above) ceiling square roots.
+\item \textbf{Pair loop:} maintain the running square $a^2$ via
+$a^2 \mapsto a^2 + 2a + 1$ and the residue $a \bmod M$ incrementally,
+visiting every $(a,b)$ in the rectangle.
+\item \textbf{Residue mask:} compute
+$r := \mathtt{square\_mod}[a \bmod M] + \mathtt{cube\_mod}[b \bmod M] \pmod{M}$
+and discard the pair if $\mathtt{residue\_ok}[r] = 0$.
+\item \textbf{Storage:} append surviving sums $p = a^2 + b^3$ to a
+thread-local vector. Merging into a single per-segment array
+happens after the parallel region.
+\item \textbf{Sort:} radix-sort the per-segment array of retained
+sums using an out-of-place auxiliary buffer of equal size
+(see Section~\ref{sec:algorithm-sort} for the memory model).
+\item \textbf{Scan:} walk the sorted array, locate every maximal run
+of equal values. A run of length exactly five is submitted to
+deterministic Miller--Rabin; on success, the value is emitted as
+a hit of the current segment together with its five witnesses,
+which are recovered by re-enumerating $b \in [1, \icbrt(p-1)]$
+and accepting those $b$ for which $p - b^3$ is a positive perfect
+square (function \texttt{collect\_witnesses} in the source repository~\cite{Artifact}).
+\end{enumerate}
+The code corresponding to S2--S3 is the inner pair loop reproduced in
+Figure~\ref{fig:innerloop}. The hot path of the loop is a single
+table lookup followed by a conditional skip.
+
+\begin{figure}[t]
+\begin{lstlisting}[language=C]
+__uint128_t a2 = (__uint128_t)amin * amin;
+uint32_t amod = (uint32_t)(amin % (uint64_t)RESIDUE_MODULUS);
+const uint32_t b3mod = mt->cube_mod[(uint32_t)(b % (uint64_t)RESIDUE_MODULUS)];
+
+for (uint64_t a = amin; a <= amax; ++a) {
+    const uint64_t p = (uint64_t)(a2 + b3);
+    ++pair_range_count;
+
+    if (cfg->use_mod_sieve) {
+        uint32_t r = mt->square_mod[amod] + b3mod;
+        if (r >= RESIDUE_MODULUS) r -= RESIDUE_MODULUS;
+        if (!mt->residue_ok[r]) goto next_a;
+    }
+
+    u64vec_push(vec, p);
+    ++pair_retained_count;
+
+next_a:
+    if (a == amax) break;
+    a2 += 2u * a + 1u;
+    ++amod;
+    if (amod == RESIDUE_MODULUS) amod = 0U;
+}
+\end{lstlisting}
+\caption{Inner pair loop of \texttt{enumerate\_b\_range} (function
+defined in the source repository~\cite{Artifact}). The two precomputed tables \texttt{square\_mod} and
+\texttt{cube\_mod} are of size $M = 30\,030$; the Boolean
+\texttt{residue\_ok} is of size $M$. The
+$\mathtt{u64vec\_push}$ writes into a thread-local cache-aligned vector;
+contention with other threads is impossible inside the parallel region.}
+\label{fig:innerloop}
+\end{figure}
+
+\subsection{Sort and run-length scan}\label{sec:algorithm-sort}
+
+The retained per-segment array is sorted with a single-pass radix sort
+over $64$\nobreakdash-bit unsigned integers in chunks of $8$~bits
+(function \texttt{radix\_sort\_u64} in the source repository~\cite{Artifact}), giving
+$O(n)$ time per pass and $O(n)$ auxiliary memory.
+
+\paragraph{Memory model.}
+For a segment $[L, H]$, the total pair count is
+\begin{align}\label{eq:paircount}
+\#\mathcal{P}(L, H)
+&= \sum_{b=1}^{\icbrt(H)} \bigl(a_{\max}(b) - a_{\min}(b) + 1\bigr)^+ \notag \\
+&= \int_0^{H^{1/3}}\!\!\Bigl(\sqrt{H - b^3} - \sqrt{\max(0,\, L - b^3)}\Bigr)\,db \;+\; O(H^{1/3}),
+\end{align}
+where $(\cdot)^+$ denotes the positive part. For a segment of width
+$W := H - L$ with $W \ll H$, the integral evaluates to approximately
+$(W/2) \cdot H^{1/3} \cdot B\!\left(\tfrac{1}{3},\tfrac{1}{2}\right)/3$
+to leading order, but for the production segment widths
+($W \in [1.5,\,4] \times 10^{12}$) and $H = 10^{15}$, the integral is
+better computed numerically. The campaign driver does so before
+launching each segment.
+
+Concretely, for a segment of width $4\times 10^{12}$ near $H = 10^{15}$,
+\eqref{eq:paircount} yields $\#\mathcal{P} \approx 8.87 \times 10^9$
+pairs. After the residue mask of Proposition~\ref{prop:residue-mask},
+the retained count is
+$\#\mathcal{P} \cdot \varphi(M)/M \approx 1.70 \times 10^9$ retained
+$64$\nobreakdash-bit values, i.e.\ $\approx 12.7$~GiB of contiguous
+storage for the input array alone.
+
+\paragraph{RAM peak.}
+The radix sort uses an out-of-place scratch buffer of the same size as
+the input, doubling the per-value cost to $16$ bytes; the per-thread
+write buffers during enumeration add a further constant overhead of
+$\le 8$ bytes per retained value at $16$ threads (cache-aligned vectors
+plus growth headroom). A conservative budget for the RAM guard is
+therefore $24$ bytes per retained value, predicting
+$\approx 38$~GiB for a $4\times 10^{12}$ segment near $H = 10^{15}$.
+This matches the observed sort peaks of $38.99$, $40.19$, $40.32$, and
+$50.57$~GiB across the campaign's highest-load segments (the
+$50.57$~GiB peak corresponds to a segment in which fragmentation
+forced a transient over-allocation; the RAM guard at $40$~GiB tolerated
+the spike because the guard's projection includes the same $24$-byte
+factor plus an additional safety margin). The adaptive width schedule
+of Section~\ref{sec:campaign} keeps every segment within the
+guard except for transient spikes well below physical RAM. If a
+segment is killed by the operating system because of an unanticipated
+peak, no partial output is emitted (the output file is written only
+after the sort and scan complete), so the segment is safely
+recomputed at a narrower width.
+
+The run-length scan is a linear pass: locate maximal runs of equal
+values and emit hits where the run length is exactly five. Because the
+sort is exact, the scan is exact; because the residue mask is
+necessary, no genuine hit is lost; because the Miller--Rabin test is
+deterministic for $n < 2^{64}$, no false positive survives.
+
+\subsection{Parallelisation}\label{sec:parallel}
+
+The outer $b$\nobreakdash-loop is parallelised with OpenMP and a
+$\mathtt{schedule(dynamic, 16)}$ clause (in function \texttt{enumerate\_b\_range}); each
+thread claims blocks of $16$ outer iterations at a time. Within a
+thread the inner $a$\nobreakdash-loop has no shared state, and writes
+go into a thread-local cache-aligned vector. After the parallel
+region the per-thread vectors are concatenated, the radix sort runs
+serially on the merged array, and the run-length scan runs serially
+afterwards. The pair counters \texttt{pair\_range\_count} and
+\texttt{pair\_retained\_count} are merged via OpenMP
+\texttt{reduction(+:\dots)} (directive applied to the outer loop), so their final values are
+deterministic and independent of thread count and scheduling.
+
+Determinism of the emitted hit list is verified directly by the
+regression suite: a fixed range is processed with $1, 4, 8, 16$ threads
+and the four outputs are compared byte by byte
+(Section~\ref{sec:validation}).
+
+\subsection{Segmentation and checkpointing}\label{sec:segments}
+
+The full search of $[1, 10^{15}]$ was driven by a top-level script that
+splits the range into adaptive segments and invokes the binary on each.
+A segment $[L_j, H_j]$ is closed in the sense that all representations
+$(a,b)$ of every $p \in [L_j, H_j]$ are visited inside that single
+segment; consecutive segments are non-overlapping and their union is
+exactly $[1, 10^{15}]$.
+
+The binary supports an in-segment checkpoint mechanism that snapshots
+the partial state after every $\Delta b$ outer iterations and allows
+resume in case of interruption (see the source repository~\cite{Artifact} for the full implementation). Checkpoint
+files are written atomically by writing to a temporary file and
+renaming it; the magic string ``\texttt{A122034\_V8\_CHECKPOINT 1}'' is
+verified on resume, and the \texttt{mod\_sieve} state recorded in the
+file is required to match the current CLI invocation, to avoid mixing
+mask-on and mask-off retained streams.
+
+In practice, on the production hardware, checkpoint writing inside a
+single segment was observed to dominate the wall-clock cost (e.g.\
+$\sim 410$~s of checkpoint I/O for $\sim 19$~s of computation in a
+small segment). The production strategy therefore disables in-segment
+checkpoints and relies on \emph{segment-level} restart: if a segment
+is interrupted, the entire segment is recomputed; this is cheap
+because segments are sized to complete in a bounded wall-clock time
+(typically under two hours).
+
+\subsection{RAM guard}\label{sec:ram-guard}
+
+Because the sort peak is the practical scaling barrier
+(Section~\ref{sec:algorithm-sort}), the binary provides a
+\texttt{--max-ram-gib} guard that estimates the projected peak
+\emph{before} enumeration starts:
+\[
+\widehat{\mathrm{peak}}(\text{bytes}) =
+\bigl[\text{est.\ retained pair count}\bigr] \cdot 24,
+\]
+where the factor $24$ bytes per value covers the in-place array
+(8~bytes) plus radix-sort scratch (8~bytes) plus a constant overhead
+($\le 8$~bytes/value at $16$ threads); the estimated retained count
+uses the exact retention fraction $5760/30\,030$ of
+Proposition~\ref{prop:residue-mask}. If the projection exceeds the
+user-supplied ceiling, the segment fails before any allocation, with
+a clear error message naming the projected peak, the configured
+guard, and the suggested next segment width
+(\texttt{check\_ram\_guard}). In production the
+guard is set to $40$~GiB on a $64$~GiB workstation, leaving headroom
+for the operating system and concurrent processes.
+
+\subsection{Code structure and build}\label{sec:build}
+
+The implementation is a single C17 translation unit, \texttt{A122034.c},
+of approximately $1\,200$ lines, with no dependencies beyond the C standard
+library and OpenMP. The code uses the \texttt{\_\_uint128\_t} type, a
+widely-supported compiler extension available in GCC and Clang but not
+part of strictly conforming ISO C17; the build is therefore correctly
+characterised as ``C17 with GCC/Clang extensions''. The integer square
+root \texttt{isqrt\_u64} and integer cube root \texttt{icbrt} are
+implemented via Newton--Raphson iteration with a deterministic
+post-correction step that guarantees the exact floor value, and are
+exercised in the regression suite against the PARI/GP primitives
+\texttt{sqrtint} and \texttt{sqrtnint} on samples spanning the full
+$[1, 10^{18}]$ range. The production binary was built with GCC~13.3
+under the flags
+\begin{center}
+\texttt{-std=c17 -O3 -march=znver4 -mtune=znver4 -flto}\\
+\texttt{-funroll-loops -fomit-frame-pointer -fopenmp}\\
+\texttt{-Wall -Wextra -Wshadow -Wconversion -Wdouble-promotion}.
+\end{center}
+The \texttt{znver4} target requires GCC~13 or newer; for portability the
+code also builds correctly under GCC~11 or 12 with the architecture
+flag relaxed to \texttt{-march=x86-64-v3} or \texttt{-march=native}. The
+binary was also exercised under AddressSanitizer, UndefinedBehaviorSanitizer,
+and ThreadSanitizer; the ThreadSanitizer report is filtered by a
+block-aware classifier that admits only known
+libgomp/OpenMP runtime races and fails on any other race.
+
+The command-line interface accepts the flags
+\texttt{--low}, \texttt{--high}, \texttt{--threads}, \texttt{--out},
+\texttt{--no-mod-sieve}, \texttt{--max-ram-gib},
+\texttt{--checkpoint}, \texttt{--resume}, and \texttt{--validate};
+the last runs an internal self-test on the canonical interval
+$[1, 184\,799\,233]$ and aborts unless all $22$ Donovan terms are
+reproduced exactly.
+
+\section{Computational results}\label{sec:results}
+
+\subsection{Hardware and throughput}\label{sec:throughput}
+
+All computations were carried out on a MinisForum UM790~Pro
+workstation: an AMD Ryzen~9 7940HS processor (Zen~4, 8 cores /
+16 threads, 5~GHz boost), 64~GB of DDR5 memory, running Linux~Mint
+22.3 on kernel 6.14. The binary was built as described in
+Section~\ref{sec:build}.
+
+Throughput was measured directly on a probe interval in the
+high-decade range (a segment of width $4\times 10^{11}$ near
+$H = 10^{15}$, run with the same binary and flags used in production
+but with statistics emission enabled and hit reporting disabled), not
+extrapolated from a smaller benchmark. The dominant cost of the
+campaign is the radix sort of the retained pair-sum array, not the
+pair enumeration; the inner loop of Figure~\ref{fig:innerloop} runs at
+near memory bandwidth on the retained writes, while the residue mask
+is essentially free on the rejected path. Table~\ref{tab:throughput}
+reports the measured figures.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lr}
+\toprule
+Configuration & Throughput \\
+\midrule
+Pair enumeration (16 threads, including mask check) & $\sim 2 \times 10^{10}$ pairs/s \\
+Radix sort (single-threaded, retained values) & $\sim 8 \times 10^8$ values/s \\
+Run-length scan (single-threaded) & $\sim 2 \times 10^9$ values/s \\
+End-to-end campaign (averaged across 310 segments) & $\sim 2 \times 10^{10}$ pairs/h \\
+\bottomrule
+\end{tabular}
+\caption{End-to-end throughput measured on the AMD Ryzen~9 7940HS at
+the $H \approx 10^{15}$ probe (segment width $4\times 10^{11}$, residue
+mask enabled, hit reporting disabled). The campaign is sort-bound
+rather than enumeration-bound, with sort peak RAM (not CPU time)
+constituting the binding scaling constraint. The peak instantaneous
+enumeration rate of $\sim 2 \times 10^{10}$ pairs/s corresponds to
+approximately four CPU cycles per pair at the 5~GHz boost frequency,
+attained because the inner loop is predominantly mask-rejected and
+free of memory writes on the rejected path. The end-to-end rate of
+$\sim 2 \times 10^{10}$ pairs/h is much smaller: it counts the total
+pair-domain size $\approx 2.66 \times 10^{12}$ for $[1, 10^{15}]$
+divided by the cumulative wall-clock time of the 310 segments
+(approximately 130~h), and is sort-dominated rather than
+enumeration-dominated. The two figures differ by roughly three and a half orders
+of magnitude (a factor of $3600$, the number of seconds per hour)
+because most wall time is spent in sort and I/O, not in
+the pair-enumeration kernel.}
+\label{tab:throughput}
+\end{table}
+
+\subsection{Filter survival}\label{sec:survival}
+
+The residue mask of Proposition~\ref{prop:residue-mask} retains a
+fraction of pair-residue classes $(a \bmod M, b \bmod M)$ equal to
+$\varphi(M)/M = 5760/30\,030 \approx 19.18\%$ exactly, as
+established by~\eqref{eq:retention}. The retention rate on a finite
+enumeration window equals this asymptotic value up to lower-order
+boundary effects: within a strip of fixed $b$ the values of
+$a \bmod M$ run over a complete or nearly complete period whenever
+the $a$\nobreakdash-range $[a_{\min}(b), a_{\max}(b)]$ has length at
+least $M$, which holds for every $b$ small enough that $b^3 \le H - M^2$
+(in the production range, every $b$ with $b \lesssim 10^5$). The boundary
+contribution is therefore $O(M)$ per strip and is uniformly
+$O(M \cdot \icbrt(H)) = O(M H^{1/3})$ across a segment, dominated by
+the $\Theta(H^{5/6})$ scaling of the pair count for any reasonable
+segment width. Empirically, the campaign's
+\texttt{pair\_retained\_count}/\texttt{pair\_range\_count} ratio agrees
+with $5760/30\,030$ to four decimal places on every
+$10^9$\nobreakdash-pair window inspected.
+
+After the mask, the surviving pair-sums are not yet primes: they are
+integers coprime to $30\,030$ in the segment, of which only a
+$O(1/\log p)$ fraction will turn out to be primes, and within those,
+only multiplicity-five primes will be hits. The chain of conditional
+fractions is therefore (illustrative orders, retention rate
+$\approx 19.18\%$ asymptotic):
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Stage & Survivors as fraction of all enumerated pairs \\
+\midrule
+All pairs $(a,b)$ with $a^2 + b^3 \in [L,H]$ & $100.00\%$ \\
+After residue mask mod $30\,030$ & $19.18\%$ (asymptotic, see~\eqref{eq:retention}) \\
+After sort, run-length $\ge 1$ (distinct values) & sequence-dependent \\
+After sort, run-length $= 5$ exactly & $\sim 10^{-7}$ near $H = 10^{15}$ \\
+After Miller--Rabin (primes only) & $\sim 10^{-7}$ near $H = 10^{15}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The last two rows are not derived from a closed-form filter but reflect
+the genuine arithmetic density of A122034 in the search range. They
+are reported for proportion only; the actual hit counts are
+in Section~\ref{sec:campaign}.
+
+\subsection{The campaign}\label{sec:campaign}
+
+The campaign was driven by a top-level script that split the range
+$[1, 10^{15}]$ into adaptive segments. Segment widths were tuned to
+keep each segment's projected sort peak under the $40$~GiB RAM guard
+(Section~\ref{sec:ram-guard}). Table~\ref{tab:segment-widths}
+summarises the segmentation policy across the five sub-phases of the
+campaign.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lcc}
+\toprule
+Phase & $H$-range (descriptive band) & Segment width \\
+\midrule
+Initial high-range & $[6 \times 10^{14},\, 10^{15}]$ & $4 \times 10^{12}$ \\
+Intermediate-A     & $[3 \times 10^{14},\, 6 \times 10^{14})$ & $3.5 \times 10^{12}$ \\
+Intermediate-B     & $[10^{14},\, 3 \times 10^{14})$ & $3 \times 10^{12}$ \\
+Lower range        & $[10^{13},\, 10^{14})$ & $2.5 \times 10^{12}$ \\
+Final low-range    & $[1,\, 10^{13})$ & $1.5\text{--}2 \times 10^{12}$ \\
+\bottomrule
+\end{tabular}
+\caption{Adaptive segment widths across the five campaign phases.
+The displayed $H$-ranges are descriptive bands of the campaign
+policy; the actual segment intervals $[L_j, H_j]$ are closed and
+pairwise disjoint with $L_{j+1} = H_j + 1$, as specified in
+Section~\ref{sec:segments}, and the union of all 310 segments is
+exactly $[1, 10^{15}]$. Total: 310 segments, written as 310
+segmented TSV files and merged into a single sorted output (the file
+\texttt{A122034\_v8\_1\_\allowbreak 10\textasciicircum 15\_\allowbreak merged.tsv},
+distributed as \texttt{A122034\_v8\_1\_10\textasciicircum{}15\_merged\_tsv.zip}
+in the \texttt{data/} directory of the published artifact~\cite{Artifact}).}
+\label{tab:segment-widths}
+\end{table}
+
+In total $310$ segments were produced and merged. The merged output
+is the canonical record of the campaign; it is the source from which
+the OEIS-format file \texttt{b122034.txt} is derived (Section~\ref{sec:validation}).
+
+\begin{theorem}\label{thm:campaign}
+The number of primes $p \le 10^{15}$ admitting exactly five
+representations of the form $p = a^2 + b^3$ in positive integers
+$(a,b)$ equals $34\,958$. The smallest such prime exceeding the previous
+Johnson bound $a(22) = 184\,799\,233$ is $a(23) = 194\,460\,281$,
+and the largest below $10^{15}$ is
+\[
+a(34\,958) = 999\,900\,907\,167\,457.
+\]
+\end{theorem}
+
+\begin{proof}[Proof (computational)]
+The campaign of Section~\ref{sec:campaign} partitions $[1, 10^{15}]$
+into $310$ pairwise-disjoint closed sum intervals
+$[L_j, H_j]$, $j = 1, \dots, 310$, with $L_1 = 1$, $H_{310} = 10^{15}$,
+and $L_{j+1} = H_j + 1$ for every $j$. By construction the union of
+the $[L_j, H_j]$ equals $[1, 10^{15}]$ exactly, with no gap and no
+overlap.
+
+For each segment $j$, the algorithm of Section~\ref{sec:algorithm}
+enumerates every pair $(a, b) \in \mathcal{P}(L_j, H_j)$ as defined
+in~\eqref{eq:pair-domain}, using the exact bounds
+\eqref{eq:amin}--\eqref{eq:amax}; every visited pair satisfies
+$L_j \le a^2 + b^3 \le H_j$. Consequently, for every prime
+$p \in [L_j, H_j]$ and every representation
+$(a, b)$ with $a^2 + b^3 = p$ and $a, b \ge 1$, the pair $(a, b)$ is
+visited inside segment $j$; the full multiplicity $R(p)$ is observed
+within the same segment, and no representation is split across
+segment boundaries. The residue mask of
+Proposition~\ref{prop:residue-mask} discards a pair only when a
+necessary condition for $a^2 + b^3$ to be a prime exceeding $13$
+fails, so no genuine hit is lost
+(Remark~\ref{rem:small-p} handles $p \in \{2, 3, 5, 7, 11, 13\}$,
+all of which have $R(p) \ne 5$). The radix sort and run-length scan
+count multiplicities exactly within each segment; the Miller--Rabin
+test with the witness set used by the implementation is deterministic
+for $n < 2^{64}$ (Section~\ref{sec:miller-rabin}).
+
+Hence the emitted hit set is exactly the set of primes
+$p \in [1, 10^{15}]$ with $R(p) = 5$. The merged output of the $310$
+segments contains $34\,958$ such primes, sorted strictly increasing
+(verified by the regression suite,
+Section~\ref{sec:validation}); the smallest exceeds $184\,799\,233$,
+and the largest is the displayed value, both verified in
+Section~\ref{sec:validation}.
+\end{proof}
+
+\begin{corollary}\label{cor:bound}
+$a(34\,959) > 10^{15}$. The search bound for the sequence is hereby
+extended from Johnson's $\approx 1.85 \times 10^8$ to $10^{15}$, a
+factor of approximately $5.4 \times 10^6$.
+\end{corollary}
+
+\begin{proof}
+Immediate from Theorem~\ref{thm:campaign}: $a(34\,958) =
+999\,900\,907\,167\,457$ is the largest hit in $[1, 10^{15}]$, and
+the interval was searched exhaustively.
+\end{proof}
+
+\section{Empirical observations}\label{sec:empirical}
+
+Because the $34\,958$-term table is roughly three orders of magnitude
+larger than what was previously available, it permits a first
+statistical view of A122034. We present here three preliminary
+observations; a fuller analysis is left to future work.
+
+\subsection{Counts by decade}\label{sec:counts}
+
+Table~\ref{tab:decade-counts} reports the count of terms per
+power-of-ten band. The cumulative count $N_{\mathrm{A}}(X)$ rises roughly by a
+factor of $2.7$--$3.0$ per decade in the upper range.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{rrrr}
+\toprule
+Decade $[10^k, 10^{k+1}]$ & Terms in band & Cumulative $N_{\mathrm{A}}(10^{k+1})$ & Ratio $N_{\mathrm{A}}(10^{k+1})/N_{\mathrm{A}}(10^{k})$ \\
+\midrule
+$[10^{6},\,10^{7}]$  & 3      & 3      & --   \\
+$[10^{7},\,10^{8}]$  & 13     & 16     & 5.33 \\
+$[10^{8},\,10^{9}]$  & 35     & 51     & 3.19 \\
+$[10^{9},\,10^{10}]$ & 81     & 132    & 2.59 \\
+$[10^{10},\,10^{11}]$ & 324   & 456    & 3.45 \\
+$[10^{11},\,10^{12}]$ & 956   & 1\,412 & 3.10 \\
+$[10^{12},\,10^{13}]$ & 2\,682 & 4\,094 & 2.90 \\
+$[10^{13},\,10^{14}]$ & 8\,057 & 12\,151 & 2.97 \\
+$[10^{14},\,10^{15}]$ & 22\,807 & 34\,958 & 2.88 \\
+\bottomrule
+\end{tabular}
+\caption{Counts of A122034 terms by decade. The decade-to-decade ratio
+$N_{\mathrm{A}}(10^{k+1})/N_{\mathrm{A}}(10^{k})$ stabilises around
+$2.9$--$3.0$ in the upper decades, indicating sub-square-root
+power-law growth of the counting function.}
+\label{tab:decade-counts}
+\end{table}
+
+\subsection{Empirical growth law}\label{sec:growth-law}
+
+Two natural empirical exponents can be associated with the cumulative
+data of Table~\ref{tab:decade-counts}:
+\begin{align}
+\hat{\alpha}_{\text{cum}}(X) &:= \frac{\log N_{\mathrm{A}}(X)}{\log X} \qquad
+  \text{(cumulative-power-law exponent)}, \label{eq:alpha-cum} \\
+\hat{\alpha}_{\text{dec}}(10^k) &:= \log_{10}\!\frac{N_{\mathrm{A}}(10^{k+1})}{N_{\mathrm{A}}(10^k)} \qquad
+  \text{(decade-ratio exponent)}. \label{eq:alpha-dec}
+\end{align}
+These are not equivalent: $\hat{\alpha}_{\text{cum}}$ measures the
+overall fit of $N_{\mathrm{A}}(X) \sim C\, X^{\alpha}$ from the origin up to $X$ and
+is depressed by the additive constant absorbed in $C$ and by the small
+counts at low $X$; $\hat{\alpha}_{\text{dec}}$ measures the local slope
+of $\log N$ vs.\ $\log X$ across one decade and approaches the
+asymptotic exponent if one exists.
+
+From Table~\ref{tab:decade-counts},
+\begin{equation}\label{eq:alpha-cum-values}
+\hat{\alpha}_{\text{cum}}(10^{13}) \approx 0.278, \quad
+\hat{\alpha}_{\text{cum}}(10^{14}) \approx 0.292, \quad
+\hat{\alpha}_{\text{cum}}(10^{15}) \approx 0.303,
+\end{equation}
+and
+\begin{equation}\label{eq:alpha-dec-values}
+\hat{\alpha}_{\text{dec}}(10^{12}) \approx 0.462, \quad
+\hat{\alpha}_{\text{dec}}(10^{13}) \approx 0.473, \quad
+\hat{\alpha}_{\text{dec}}(10^{14}) \approx 0.459.
+\end{equation}
+The cumulative exponent drifts slowly upward decade by decade, while
+the decade-ratio exponent fluctuates around $0.46$--$0.47$, well below
+$1/2$ and well above $1/6$.
+
+This is consistent in order of magnitude with a heuristic Poisson
+model anchored on the pair count of Section~\ref{sec:algorithm-sort}.
+The total number of pairs $(a,b) \in \mathbb{Z}_{\ge 1}^2$ with
+$a^2 + b^3 \le X$ is, to leading order,
+\[
+\mathcal{N}_{\text{pair}}(X) = \int_0^{X^{1/3}}\!\sqrt{X - b^3}\,db
++ O(X^{1/3}) = A \cdot X^{5/6} + O(X^{1/3}),
+\]
+where $A := \int_0^1 \sqrt{1 - u^3}\,du \approx 0.8413$. Under the
+working assumption that each pair sum, conditional on being prime,
+is independently retained with probability $\sim 1/\log X$, the
+expected number of prime pair-sums up to $X$ is
+$\mathcal{N}_{\text{pair}}(X)/\log X \sim A \cdot X^{5/6}/\log X$;
+the average representation multiplicity $\lambda_{\text{all}}(X)$
+over \emph{all} primes $p \le X$ is therefore
+\[
+\lambda_{\text{all}}(X) \sim
+\frac{\mathcal{N}_{\text{pair}}(X)/\log X}{\pi(X)}
+\sim
+\frac{A \cdot X^{5/6}/\log X}{X/\log X}
+= A \cdot X^{-1/6},
+\]
+where the $1/\log X$ factor in the numerator (primality probability)
+and the $1/\log X$ factor implicit in $\pi(X) \sim X/\log X$ (prime
+number theorem~\cite{HardyWright}) cancel.
+The heuristic Poisson model on all primes then predicts
+\[
+N_{\mathrm{A}}(X) \approx \pi(X) \cdot
+\frac{e^{-\lambda_{\text{all}}}\lambda_{\text{all}}^5}{5!}
+\sim \frac{X}{\log X} \cdot \frac{(A \cdot X^{-1/6})^5}{120}
+= \frac{A^5}{120} \cdot \frac{X^{1/6}}{\log X},
+\]
+i.e.\ an asymptotic decade-ratio exponent close to $1/6$. The
+relation to the Merikoski framework~\cite{Merikoski2025} (which gives
+the count of \emph{representable} primes $\sim c \cdot X^{5/6}/\log X$
+conditional on a hypothesis on Hecke eigenvalues) is that
+$A$ and $c$ are distinct constants: $A$ counts \emph{all}
+positive-integer pairs with $a^2 + b^3 \le X$, while $c$ counts the
+number of \emph{distinct} primes in their image. The ratio $A/c$
+equals the average representation multiplicity restricted to
+representable primes, which exceeds $1$ because each representable
+prime is counted once in $c$ but as many times in $A$ as it has
+representations. Using $A$ (and not $c$) is the consistent choice
+in the Poisson model over all primes.
+
+The empirical decade-ratio $0.46$--$0.47$ exceeds the asymptotic
+prediction $1/6 \approx 0.167$ substantially. The discrepancy is not
+surprising: the Poisson independence assumption is a working
+hypothesis, not a theorem; the finite-$X$ counts are dominated by an
+additive constant and by slow-growing logarithmic factors. In
+particular, the logarithmic divisor alone in $X^{1/6}/\log X$ shifts
+the local exponent \emph{below} $1/6$, by approximately $1/\log X
+\approx 0.029$ at $X = 10^{15}$ (the local exponent of
+$X^{1/6}/\log X$ is $1/6 - 1/\log X$, not $1/6 + 1/\log X$); the much
+larger empirical exponent $\approx 0.46$ must therefore come from
+finite-range effects, additive constants $B$ unaccounted for by the
+leading-order asymptotic, model inadequacy (failure of the
+independence assumption), or a different effective law at the
+present scale. The heuristic constant $A$ from the pair-count integral
+has not been pinned down here against the present data. A proper
+test would fit $N_{\mathrm{A}}(X) = C \cdot X^{1/6}/\log X + B$, with
+$C$ a free coefficient that the Poisson model predicts to be close
+to $A^5/120 \approx 0.00351$, on the cumulative data and inspect the
+residuals; we leave this to future work, and present~\eqref{eq:alpha-cum-values}
+and~\eqref{eq:alpha-dec-values} only as the elementary empirical
+record that any future heuristic should be required to match.
+
+\subsection{Gaps and clustering}\label{sec:gaps}
+
+The five largest gaps between consecutive terms in the
+$34\,958$-term table are reported in
+Table~\ref{tab:gaps}. The largest gap is
+$\approx 4.7\times 10^{11}$, between $a(28\,900) =
+658\,644\,742\,947\,241$ and $a(28\,901) = 659\,114\,408\,725\,489$,
+both near $X = 6.6\times 10^{14}$. All top-five gaps are concentrated in
+the upper decade $[10^{14}, 10^{15}]$, where the absolute count of
+terms is highest. We emphasise the distinction between the absolute
+count of terms in a decade and the density of terms per unit interval:
+from Table~\ref{tab:decade-counts}, the upper decade contains $22\,807$
+terms (the largest absolute count) but the density is
+$22\,807/(9 \times 10^{14}) \approx 2.53 \times 10^{-11}$ terms per unit,
+which is roughly a factor $3.5$ \emph{lower} than the density
+$8\,057/(9 \times 10^{13}) \approx 8.95 \times 10^{-11}$ in the decade
+$[10^{13}, 10^{14}]$. That
+the largest gaps cluster where there are the most terms is thus a
+statement about absolute counts of large spacings, not about local
+density.
+The mean local spacing in this decade, computed as
+the decade width $9\times 10^{14}$ divided by the $22\,807$ terms it
+contains, is $\approx 3.95 \times 10^{10}$. The ratio of the largest
+gap to this mean spacing is $\approx 11.9$. A rigorous study of the
+gap distribution is deferred to future work.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{rrr}
+\toprule
+Between $a(i)$ and $a(i+1)$ & Gap & Position $a(i)$ \\
+\midrule
+$i = 28\,900$ & $469\,665\,778\,248$ & $6.59 \times 10^{14}$ \\
+$i = 33\,188$ & $426\,947\,602\,480$ & $8.92 \times 10^{14}$ \\
+$i = 34\,347$ & $426\,289\,546\,384$ & $9.61 \times 10^{14}$ \\
+$i = 29\,655$ & $419\,201\,369\,424$ & $6.97 \times 10^{14}$ \\
+$i = 34\,295$ & $393\,454\,973\,072$ & $9.58 \times 10^{14}$ \\
+\bottomrule
+\end{tabular}
+\caption{The five largest gaps between consecutive terms of A122034 in
+the searched range $[1, 10^{15}]$. All are located in the upper
+decade.}
+\label{tab:gaps}
+\end{table}
+
+\section{Independent validation}\label{sec:validation}
+
+The evidence supporting this work is of three logically distinct kinds,
+which the following subsections keep separate: (i) pointwise hit
+verification --- confirmation that each reported $p$ admits exactly
+five representations and is prime; (ii) small-range regression ---
+confirmation that the implementation reproduces all previously known
+terms on the canonical interval; and (iii) production exhaustiveness
+--- the evidence that no hit was missed inside $[1, 10^{15}]$.
+
+\subsection{Pointwise hit verification: PARI/GP}\label{sec:pari}
+
+An independent PARI/GP script~\cite{PARI} reconstructs the witness set
+of every reported $p$ from scratch. The helper
+\texttt{cuberootfloor(n)} returns $\lfloor n^{1/3} \rfloor$ as a
+machine integer, computed from the real-valued \texttt{sqrtn} and
+followed by a one-step correction (PARI~$\ge$~2.16 also exposes the
+built-in \texttt{sqrtnint(n,3)} that can be used as a drop-in
+replacement):
+\begin{verbatim}
+cuberootfloor(n) = {
+  my(c = floor(sqrtn(n, 3)));
+  while ((c+1)^3 <= n, c++);
+  while (c^3 > n, c--);
+  c;
+}
+witnesses(p) = {
+  my(v = List(), t, a);
+  for(b = 1, cuberootfloor(p-1),
+    t = p - b^3;
+    if(issquare(t),
+      a = sqrtint(t);
+      listput(v, [a,b])
+    )
+  );
+  Vec(v);
+}
+verify_one(n, p) = {
+  if(!isprime(p), error("not prime at n=", n, " p=", p));
+  my(w = witnesses(p));
+  if(#w != 5, error("wrong representation count at n=", n));
+}
+\end{verbatim}
+The script shares no code, no language, and no arithmetic kernel with
+the C17 implementation; PARI carries out every computation in exact
+arbitrary-precision integers. The verifier ran on the entire
+$34\,958$-term \texttt{b122034.txt} and confirmed, for every entry,
+that $p$ is prime and $\#\mathrm{witnesses}(p) = 5$. Final output:
+``\texttt{OK: verification completed.}''
+
+\subsection{Structural and arithmetic checks}\label{sec:awk}
+
+Two shell scripts (which embed awk programs) run unconditionally on the merged output file:
+\begin{itemize}[itemsep=2pt]
+\item the extended ``a-file'' format check verifies, for every row, the
+exact field count (12 columns: $n$, $p$, and five $(x_i, y_i)$
+witness pairs), the numeric integrity of all fields, consecutive
+indexing $n = 1, 2, \dots$, strictly increasing $p$\nobreakdash-values, and
+the arithmetic identity $p = x_i^2 + y_i^3$ for every recorded
+witness;
+\item the ``b-file'' format check verifies the two-column
+$n\ a(n)$ layout, consecutive indexing, and strictly increasing
+$a(n)$.
+\end{itemize}
+Both pass on the full $34\,958$-row dataset, with the
+checks reporting ``\texttt{extended format OK}'', ``\texttt{index OK}'',
+``\texttt{strictly increasing OK}'', and ``\texttt{witness arithmetic
+OK}'' respectively.
+
+\subsection{Production exhaustiveness}\label{sec:exhaust}
+
+The claim that $[1, 10^{15}]$ contains no hit beyond the $34\,958$
+reported terms is a statement about a complete enumeration, supported
+as follows. The residue mask of
+Proposition~\ref{prop:residue-mask} is provably a necessary condition
+for $p$ to be a prime exceeding $13$; the radix sort and run-length
+scan are exact within a segment; segments are constructed to cover
+$[1, 10^{15}]$ without overlap or omission
+(Section~\ref{sec:segments}); and the PARI/GP independent reconstruction
+(Section~\ref{sec:pari}) demonstrates that the code path executing
+this pipeline is correct on the canonical interval.
+
+\paragraph{Audit summary.} Table~\ref{tab:audit} reports a compact
+audit of the campaign that is independent of the manuscript text: the
+segment count, the total emitted hit count, and the SHA-256 checksums
+of the four published artifact files that constitute the
+machine-checkable evidence required to audit the computational proof
+of Theorem~\ref{thm:campaign}: the $34\,958$-row b-file
+(\texttt{b122034.txt}), the full witness-set a-file
+(\texttt{a122034.txt}), the C17 source (\texttt{A122034.c}), and
+the merged campaign output
+(\texttt{A122034\_v8\_1\_\allowbreak 10\textasciicircum 15\_\allowbreak merged\_tsv.zip}). A reader
+who downloads the artifact~\cite{Artifact} can verify these checksums
+locally before running any further audit.
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Quantity & Value \\
+\midrule
+Segments enumerated & 310 \\
+Segment-interval union & $[1, 10^{15}]$ (no gap, no overlap;
+  verified by audit script) \\
+Total hits emitted & $34\,958$ \\
+\texttt{b122034.txt} rows & $34\,958$ \\
+\texttt{a122034.txt} rows & $34\,958$ \\
+\texttt{A122034.c} SHA-256 & see \texttt{SHA256SUMS} \\
+\texttt{A122034\_v8\_1\_\allowbreak 10\textasciicircum{}15\_\allowbreak merged\_tsv.zip} SHA-256 & see \texttt{SHA256SUMS} \\
+\bottomrule
+\end{tabularx}
+\caption{Campaign audit summary. SHA-256 checksums for all four
+canonical files are listed in \texttt{SHA256SUMS} at the
+repository root; a reader can verify them locally with
+\texttt{sha256sum~-c~SHA256SUMS}.}
+\label{tab:audit}
+\end{table}
+
+The published artifact~\cite{Artifact} contains the merged campaign
+output, the shell/awk-based and PARI verification scripts, and the b-file and
+a-file derived from it.
+
+A reader auditing exhaustiveness should consult the source repository~\cite{Artifact}; the
+present section states the argument, but the machine-checkable
+evidence necessarily lives with the code and the merged output,
+not in the manuscript.
+
+\subsection{Sanitizer and determinism checks}\label{sec:sanitizer}
+
+The binary was exercised under AddressSanitizer, UndefinedBehaviorSanitizer,
+and ThreadSanitizer; the ThreadSanitizer target uses a block-aware
+classifier that admits only known libgomp/OpenMP runtime races and
+fails on any other report. Determinism of the emitted hit list was
+verified by running the canonical interval with $1, 4, 8, 16$ threads
+and comparing the four outputs byte by byte. Segmentation equivalence
+was verified by comparing the union of segmented outputs with the
+single-shot output on a fixed mid-range interval. All these checks
+pass and are part of the published regression suite~\cite{Artifact}.
+
+\section{Open problems}\label{sec:open}
+
+\begin{openproblem}\label{op:next-bound}
+Determine $a(34\,959)$, or extend the search bound beyond $10^{15}$.
+The decade $[10^{15}, 10^{16}]$ adds approximately
+$1.55 \times 10^{13}$ pairs to the enumeration domain (a factor
+$\sim 5.8$ over the entire previous campaign). At the present
+end-to-end campaign rate of $\sim 2 \times 10^{10}$ pairs/h
+(Table~\ref{tab:throughput}), this would translate into roughly
+$700$--$800$~h of wall time on the present hardware, dominated by the
+sort phase rather than by pair enumeration. The segment-level scheme
+of Section~\ref{sec:segments} scales without modification, but the
+sort peak rises in proportion to the segment width and requires a
+larger RAM budget or, equivalently, a smaller segment width with
+proportionally more sort overhead. The $64$\nobreakdash-bit pair-sum
+arithmetic remains sufficient up to $p < 2^{64} \approx 1.8\times
+10^{19}$; the binding constraint on the present hardware is RAM, not
+arithmetic precision.
+\end{openproblem}
+
+\begin{openproblem}\label{op:density}
+Determine the asymptotic growth of the counting function $N_{\mathrm{A}}(X)$ of
+A122034. The heuristic Poisson model anchored on Merikoski's
+asymptotic~\cite{Merikoski2025} predicts $N_{\mathrm{A}}(X) \sim C \cdot X^{1/6} /
+\log X$ for some constant $C > 0$ (the model itself suggests
+$C = A^5/120 \approx 0.00351$, with $A = \int_0^1 \sqrt{1-u^3}\,du
+\approx 0.8413$ the pair-count integral of
+Section~\ref{sec:growth-law}; we keep $C$ as a free parameter to
+absorb model error); the empirical decade-ratio exponent
+on $[10^{13}, 10^{15}]$ is $\approx 0.46$--$0.47$, well above $1/6$
+(Section~\ref{sec:growth-law}). Whether the discrepancy reflects a
+genuine non-asymptotic regime, a failure of the independence
+assumption underlying the Poisson model, or an overestimate of
+$\lambda(X)$ is open. A two-parameter fit of the form
+$N_{\mathrm{A}}(X) = C\, X^{\alpha} / \log X + B$ on the present data
+should already constrain $\alpha$ to within a few percent. A parallel
+question concerns the related sequence A123388~\cite{OEISA123388} of
+primes with exactly four representations as $a^2 + b^3$: the same
+Poisson framework predicts a decade-ratio exponent close to $1/3$
+for A123388 (replacing $\lambda^5$ by $\lambda^4$ in the
+multiplicity-Poisson factor gives $X^{1/3}/\log X$), and a joint
+empirical analysis of the two sequences should constrain the heuristic
+$\lambda(X)$ from data.
+\end{openproblem}
+
+\begin{openproblem}\label{op:infinitude}
+Decide whether A122034 is infinite, i.e.\ whether there are infinitely
+many primes admitting exactly five representations as $a^2 + b^3$.
+Merikoski's asymptotic for primes representable as $x^2 + y^3$ is
+\emph{conditional} on a hypothesis on Hecke eigenvalues along binary
+cubic forms~\cite{Merikoski2025}, so even the infinitude of primes
+admitting at least one such representation is not known
+unconditionally as a consequence of that paper; whether the
+multiplicity-five class is itself infinite is a finer question that
+the present heuristic cannot settle.
+\end{openproblem}
+
+\begin{openproblem}\label{op:witness-distribution}
+Study the joint distribution of the five $(a_i, b_i)$ witnesses of
+$a(n)$ as $n \to \infty$. The explicit witness dataset associated
+with the $34\,958$-term table~\cite{Artifact} contains all
+$5 \cdot 34\,958 = 174\,790$ witness pairs. Questions of interest
+include the asymptotic distribution of the ratios $a_i/\sqrt{p}$ and
+$b_i/p^{1/3}$, the typical spread of the five $b_i$ across the
+admissible range, and the presence or absence of small-witness
+clustering (a small $b_i$ contributes most of the multiplicity for
+small $p$ but should become rare for large $p$ if witnesses are
+roughly uniformly distributed on the boundary curve $a^2 + b^3 = p$).
+\end{openproblem}
+
+\section{Data and code availability}\label{sec:availability}
+
+The single-file C17 implementation \texttt{A122034.c}, the
+Makefile, the shell/awk-based verification scripts, the PARI/GP verifier,
+the b-file \texttt{b122034.txt} ($34\,958$ rows), the
+a-file \texttt{a122034.txt} (with all five witnesses per term), and
+the merged campaign output (distributed as
+\texttt{A122034\_v8\_1\_}\linebreak[2]\texttt{10\textasciicircum{}15\_merged\_tsv.zip}
+in the \texttt{data/} directory of the repository) are
+available in the source repository~\cite{Artifact}.
+The GitHub repository is the development version. The Zenodo archive
+will be the immutable source of record after deposit, and is the
+version to be cited for reproduction once the DOI is assigned; until
+then, a tagged GitHub release and a companion \texttt{SHA256SUMS}
+file will pin the exact byte contents used to produce the numerical
+results of this paper, with both the Zenodo DOI and the tag identifier
+inserted into Table~\ref{tab:audit} and into the bibliography
+entry~\cite{Artifact} in the archival version of the manuscript.
+
+The source repository~\cite{Artifact} is sufficient to reproduce every numerical result of this
+paper on any 64-bit Linux machine with an OpenMP runtime. The exact
+production build requires GCC~13 or newer for the \texttt{-march=znver4}
+flag; a portable build works under GCC~11 or 12 with the architecture
+flag relaxed (Section~\ref{sec:build}).
+
+All files in this repository, including code, verification scripts,
+data files, and documentation, are released under the MIT~License.
+The exact license text is included in the artifact~\cite{Artifact}.
+
+\section*{AI use disclosure}
+
+This work used two large language models as research assistants:
+Anthropic's Claude (Opus~4.7 family) and OpenAI's ChatGPT (GPT-5.5
+family), accessed through their respective chat interfaces between
+February and May 2026. Their roles, and the independent human
+verification performed for each, were as follows.
+
+\paragraph{Mathematical analysis.} The closed-form reformulation of
+Section~\ref{sec:framework}, the residue-mask construction
+(Proposition~\ref{prop:residue-mask}) including the local-density
+identity $N_q = q$ over $(\mathbb{Z}/q\mathbb{Z})^2$, the segmentation
+policy of Section~\ref{sec:segments}, and the heuristic Poisson
+framework anchored on Merikoski~\cite{Merikoski2025} discussed in
+Section~\ref{sec:growth-law} were drafted with AI assistance. Every
+proposition was checked line by line by the author; in addition, the
+mask retention rate was verified empirically on multiple
+$10^9$-pair windows, and the multiplicity claim $R(p) = 5$ was
+verified by the independent PARI/GP reconstruction
+(Section~\ref{sec:pari}) for all $34\,958$ reported terms.
+
+\paragraph{Algorithm and code.} The segment-and-sieve design, the
+residue-mask incremental updates, and the C17 implementation
+\texttt{A122034.c} were produced with AI assistance through
+several revision cycles. The code's correctness was checked by the
+author against the PARI/GP witness reconstruction on the full $34\,958$-term table, the
+awk structural and arithmetic checks, and the regression suite
+(canonical-interval validation, segmentation equivalence,
+multi-thread determinism, checkpoint/resume integrity, RAM-guard
+behaviour, sanitizer cleanliness under ASan/UBSan/TSan); these
+checks, not the code's provenance, are what the numerical results
+rest on. LLM-assisted code review by both assistants was performed
+on alternating revision cycles. This was an informal AI-assisted
+code review and is not equivalent to human peer review; it is
+described as such here to avoid overstating it.
+
+\paragraph{Manuscript.} The text was drafted with AI assistance and
+revised by the author, who checked every quantitative claim against
+the computational record before inclusion. Successive versions were
+also submitted to a panel of seven independent LLMs (ChatGPT, DeepSeek, Kimi, Z.ai, Grok, Gemini and Qwen) acting as adversarial reviewers, with
+Claude~Opus~4.7 acting as the non-independent synthesis maintainer.
+Across the v1--v7 cycles the panel identified $22$ defects
+(arithmetic, notational, expository, and code--text alignment)
+which the author corrected; the v6 $\to$ v7 cycle, for example,
+caught a numerical slip in the density comparison of
+Section~\ref{sec:gaps} and a track-changes residue paragraph in
+Section~\ref{sec:algorithm-sort}. None of
+the defects detected at any review round affected the numerical
+results or the algorithm itself; they affected only the manuscript's
+exposition. The formal verification pipeline (PARI/GP
+verifier, awk structural and arithmetic checks, regression suite)
+is what makes the numerical results trustworthy, not the LLM
+review.
+
+The author takes full scientific responsibility for all mathematical
+statements, the algorithm, the code, and the conclusions of this
+paper.
+
+\section*{Acknowledgements}
+
+The author thanks Zak Seidov for creating OEIS sequence A122034 in
+2006, and Jori Merikoski for the 2025 analytic framework that anchors
+the density forecast of Section~\ref{sec:growth-law}. The present
+work continues the computational extension of the sequence initiated
+by Donovan Johnson, whose 2009 contribution of $a(7)$--$a(22)$
+established both the previously published table and the search bound
+from which this campaign departed; the author acknowledges his
+foundational role with appreciation for his lasting contributions to
+the OEIS, which he served as a prolific contributor until his death
+in 2014.
+
+\begin{thebibliography}{99}
+
+\bibitem{OEISA122034}
+OEIS Foundation Inc.,
+\emph{Sequence A122034: Prime numbers with five partitions into a
+square and cube},
+The On-Line Encyclopedia of Integer Sequences,
+\url{https://oeis.org/A122034}.
+Sequence created by Z.~Seidov, 15 October 2006; terms
+$a(7)$--$a(22)$ contributed by D.~Johnson, 14 December 2009.
+Accessed 25 May 2026.
+
+\bibitem{OEISA123388}
+OEIS Foundation Inc.,
+\emph{Sequence A123388: Prime numbers with exactly four partitions
+into a square and cube},
+The On-Line Encyclopedia of Integer Sequences,
+\url{https://oeis.org/A123388}.
+Accessed 25 May 2026.
+
+\bibitem{Merikoski2025}
+J.~Merikoski,
+\emph{On primes represented by $aX^2 + bY^3$},
+arXiv preprint arXiv:2503.05396 (March 2025),
+Mathematical Institute, University of Oxford,
+\url{https://arxiv.org/abs/2503.05396}.
+
+\bibitem{Jaeschke1993}
+G.~Jaeschke,
+\emph{On strong pseudoprimes to several bases},
+Mathematics of Computation \textbf{61} (1993), no.~204, 915--926.
+DOI: \url{https://doi.org/10.2307/2153262}.
+
+\bibitem{Sinclair2011}
+J.~Sinclair,
+\emph{Deterministic variants of the Miller--Rabin primality test for
+$n < 2^{64}$},
+online tabulation maintained at
+\url{http://miller-rabin.appspot.com/}, accessed 25 May 2026.
+Lists the seven-base witness set
+$\{2, 325, 9375, 28178, 450775, 9780504, 1795265022\}$ deterministic
+for $n < 2^{64}$.
+
+\bibitem{FeitsmaGalway}
+J.~Feitsma and W.~Galway,
+\emph{Tables of pseudoprimes and related data},
+online database at
+\url{http://www.cecm.sfu.ca/Pseudoprimes/}, accessed 25 May 2026.
+Contains the complete list of strong pseudoprimes below $2^{64}$ used
+to verify the seven-base witness set
+of~\cite{Sinclair2011}.
+
+\bibitem{ForisekJancina2015}
+M.~Forisek and J.~Jancina,
+\emph{Fast primality testing for integers that fit into a machine word},
+Conference on Theory and Practice of Information Technologies
+(ITAT 2015), pp.~37--42, 2015.
+Proceedings available at \url{http://ceur-ws.org/Vol-1422/}
+(accessed 25 May 2026).
+
+\bibitem{HardyWright}
+G.~H.~Hardy and E.~M.~Wright,
+\emph{An Introduction to the Theory of Numbers},
+6th ed., revised by D.~R.~Heath-Brown and J.~H.~Silverman,
+Oxford University Press, 2008.
+Used here as a standard reference for the prime number theorem
+$\pi(X) \sim X/\log X$ invoked in the heuristic derivation of
+Section~\ref{sec:growth-law}.
+
+\bibitem{PARI}
+The PARI Group,
+\emph{PARI/GP, version 2.15.5},
+Univ.\ Bordeaux, 2024,
+\url{https://pari.math.u-bordeaux.fr}.
+The exact build commit used for verification is recorded in the
+artifact~\cite{Artifact}.
+
+\bibitem{Artifact}
+C.~Corti,
+\emph{A122034: Computational extension of OEIS sequence A122034 to
+$n = 34\,958$. Source code, b-file, a-file, merged campaign output,
+and verification scripts},
+GitHub repository (development version), 2026,
+\url{https://github.com/carcorti/A122034}, accessed 25 May 2026.
+A Zenodo archive will be deposited as the immutable source of record
+before archival publication, and the DOI will replace the GitHub URL
+as the canonical citation once assigned; a tagged GitHub release with
+a companion \texttt{SHA256SUMS} file will be created to pin the exact
+byte contents used to produce the numerical results of this paper.
+
+\end{thebibliography}
+
+\end{document}

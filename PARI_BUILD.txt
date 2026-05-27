@@ -1,0 +1,14 @@
+                                           GP/PARI CALCULATOR Version 2.15.4 (released)
+                                   amd64 running linux (x86-64/GMP-6.3.0 kernel) 64-bit version
+                               compiled: Apr  1 2024, gcc version 13.2.0 (Ubuntu 13.2.0-23ubuntu3)
+                                                    threading engine: pthread
+                                         (readline v8.2 disabled, extended help enabled)
+ii  diffutils                                          1:3.10-1build1                                   amd64        File comparison utilities
+ii  libnumber-compare-perl                             0.03-3                                           all          module for performing numeric comparisons in Perl
+ii  libpari-dev:amd64                                  2.15.4-2.1build1                                 amd64        PARI/GP Computer Algebra System development files
+ii  libpari-gmp-tls8t64:amd64                          2.15.4-2.1build1                                 amd64        PARI/GP Computer Algebra System shared library
+ii  pari-doc                                           2.15.4-2.1build1                                 all          PARI/GP Computer Algebra System documentation
+ii  pari-elldata                                       0.20210301-1                                     all          PARI/GP Computer Algebra System elliptic curves (elldata)
+ii  pari-galdata                                       0.20080411-4                                     all          PARI/GP Computer Algebra System Galois resolvents (galdata)
+ii  pari-gp                                            2.15.4-2.1build1                                 amd64        PARI/GP Computer Algebra System binaries
+ii  pari-seadata                                       0.20090618-3                                     all          PARI/GP Computer Algebra System modular polynomials (seadata)

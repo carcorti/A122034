@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this repository, please cite the accompanying paper and the archived repository release."
+type: software
+title: "Computational Extension of OEIS Sequence A122034: From 22 to 34958 Terms via a Segmented Pair-Enumeration Algorithm"
+authors:
+  - family-names: "Corti"
+    given-names: "Carlo"
+abstract: >-
+  Code, data, verification scripts, and paper supporting a computational
+  extension of OEIS sequence A122034, the primes p admitting exactly five
+  representations of the form p = a^2 + b^3 in positive integers a,b.
+  The computation extends the sequence from 22 previously known terms to
+  34958 verified terms covering every prime p <= 10^15.
+keywords:
+  - OEIS
+  - A122034
+  - computational number theory
+  - prime numbers
+  - square plus cube
+  - segmented enumeration
+  - OpenMP
+  - PARI/GP
+license: "MIT"
+version: "v1.0"
+date-released: "2026-05-27"
+repository-code: "https://github.com/carcorti/A122034"
+identifiers:
+  - type: other
+    value: "OEIS A122034"

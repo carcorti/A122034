@@ -1,0 +1,48 @@
+# Build artifacts
+*.o
+*.obj
+*.out
+*.exe
+*.so
+*.a
+*.dylib
+*.dll
+
+# Generated binary from src/Makefile
+src/A122034
+
+# Compiler and profiling files
+*.dSYM/
+*.gcda
+*.gcno
+*.gcov
+gmon.out
+
+# Temporary and backup files
+*.tmp
+*.temp
+*.bak
+*.orig
+*~
+
+# Logs generated locally
+*.log
+
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Python cache
+__pycache__/
+*.pyc
+
+# PARI/GP crash/core files
+pari-core
+core
+core.*
